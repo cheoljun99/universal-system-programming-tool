@@ -22,57 +22,77 @@
  *  - lost wakeup 없음, CPU 낭비 최소화
  */
 
-#pragma once
-#include <iostream>
-#include <mutex>
+ #pragma once
+
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <utility>
+
 #include "signalbuffer.h"
 
-class CVSignalbuffer : public SignalBuffer{
+class CVSignalbuffer : public SignalBuffer {
+private:
     std::mutex mtx_;
     std::condition_variable cv_;
-    uint64_t flag_;
+
+    // 0: 대기 가능, 1: 큐 재확인, 2: 종료
+    int flag_;
 
 public:
-    CVSignalbuffer(std::unique_ptr<SharedBuffer> shared_buf) : SignalBuffer(std::move(shared_buf)), flag_(0) {}
+    CVSignalbuffer(std::unique_ptr<SharedBuffer> shared_buf)
+        : SignalBuffer(std::move(shared_buf)), flag_(0) {}
 
     int32_t enqueue_wake(const uint8_t* data, size_t len) override {
         int32_t n = shared_buf_->enqueue(data, len);
+
         if (n >= 0) {
             std::unique_lock<std::mutex> lock(mtx_);
-            flag_++;
+            if (flag_ == 0) {
+                flag_ = 1;
+            }
             lock.unlock();
             cv_.notify_one();
         }
-        else{
-            std::cout << "shared_buf_ is pull " << '\n';
+        else {
+            std::cout << "shared_buf_ is full\n";
             std::unique_lock<std::mutex> lock(mtx_);
-            flag_++;
+            if (flag_ == 0) {
+                flag_ = 1;
+            }
             lock.unlock();
             cv_.notify_one();
         }
-        return n; // -1: full
+
+        return n;
     }
 
+    // 풀 전체 종료 전용.
     void wake_all() override {
         std::unique_lock<std::mutex> lock(mtx_);
-        flag_++;
+        flag_ = 2;
         lock.unlock();
         cv_.notify_all();
     }
 
     int32_t dequeue_wait(uint8_t* out, size_t len) override {
-        int32_t n = shared_buf_->dequeue(out, len);
-        if (n > 0) return n;
-        uint64_t expected = flag_;
         std::unique_lock<std::mutex> lock(mtx_);
-        while (flag_ == expected) { 
-            cv_.wait(lock);
-            lock.unlock();
-            return -1;
+
+        int32_t n = shared_buf_->dequeue(out, len);
+        if (n >= 0) return n;
+
+        if (flag_ == 1) {
+            flag_ = 0;
         }
-        lock.unlock();
+        else if (flag_ == 0) {
+            // 대기하는 동안 락을 풀고, 깨어나면 다시 잡아 조건을 확인한다.
+            cv_.wait(lock, [this] { return flag_ != 0; });
+        }
+
+        // flag_가 2면 대기를 건너뛴다.
         return -1;
     }
 };

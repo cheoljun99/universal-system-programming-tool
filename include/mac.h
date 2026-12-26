@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <cwchar>
 
 // ----------------------------------------------------------------------------
 // Mac
@@ -26,6 +27,28 @@ struct Mac final {
 			return;
 		}
 	}
+	Mac(const std::wstring& r) {
+		std::wstring s;
+
+		for (wchar_t ch : r) {
+			if ((ch >= L'0' && ch <= L'9') ||
+				(ch >= L'A' && ch <= L'F') ||
+				(ch >= L'a' && ch <= L'f'))
+				s += ch;
+		}
+
+		int res = swscanf(
+			s.c_str(),
+			L"%02hhx%02hhx%02hhx%02hhx%02hhx%02hhx",
+			&mac_[0], &mac_[1], &mac_[2],
+			&mac_[3], &mac_[4], &mac_[5]);
+
+		if (res != SIZE) {
+			fprintf(stderr, "Mac::Mac swscanf return %d r=%ls\n",
+				res, r.c_str());
+			return;
+		}
+	}
 
 	// assign operator
 	Mac& operator = (const Mac& r) { memcpy(this->mac_, r.mac_, SIZE); return *this; }
@@ -37,7 +60,19 @@ struct Mac final {
 		sprintf(buf, "%02X:%02X:%02X:%02X:%02X:%02X", mac_[0], mac_[1], mac_[2], mac_[3], mac_[4], mac_[5]);
 		return std::string(buf);
 	}
+	explicit operator std::wstring() const {
+		wchar_t buf[20];
 
+		swprintf(buf, 20, L"%02X:%02X:%02X:%02X:%02X:%02X",
+			static_cast<unsigned int>(mac_[0]),
+			static_cast<unsigned int>(mac_[1]),
+			static_cast<unsigned int>(mac_[2]),
+			static_cast<unsigned int>(mac_[3]),
+			static_cast<unsigned int>(mac_[4]),
+			static_cast<unsigned int>(mac_[5]));
+
+		return std::wstring(buf);
+	}
 	// comparison operator
 	bool operator == (const Mac& r) const { return memcmp(mac_, r.mac_, SIZE) == 0; }
 	bool operator != (const Mac& r) const { return memcmp(mac_, r.mac_, SIZE) != 0; }

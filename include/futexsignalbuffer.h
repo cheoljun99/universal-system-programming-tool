@@ -36,6 +36,7 @@
 #include "signalbuffer.h"
 
 class FutexSignalBuffer : public SignalBuffer{
+    // 0: 대기 가능, 1: 큐 재확인, 2: 종료
     alignas(4) std::atomic<int> flag_;
 
 public:
@@ -43,20 +44,26 @@ public:
 
     int32_t enqueue_wake(const uint8_t* data, size_t len) override{
         int32_t n = shared_buf_->enqueue(data, len);
+        int expected = 0;
         if (n >=0) {
-            atomic_store_explicit(&flag_, 1, std::memory_order_release);
+
+            // atomic_store_explicit(&flag_, 1, std::memory_order_release);
+            // syscall(SYS_futex, &flag_, FUTEX_WAKE, 1, nullptr, nullptr, 0);
+            std::atomic_compare_exchange_strong_explicit(&flag_, &expected, 1,std::memory_order_release, std::memory_order_relaxed);
             syscall(SYS_futex, &flag_, FUTEX_WAKE, 1, nullptr, nullptr, 0);
         }
         else{
             std::cout << "shared_buf_ is pull " << '\n';
-            atomic_store_explicit(&flag_, 1, std::memory_order_release);
+            // atomic_store_explicit(&flag_, 1, std::memory_order_release);
+            // syscall(SYS_futex, &flag_, FUTEX_WAKE, 1, nullptr, nullptr, 0);
+            std::atomic_compare_exchange_strong_explicit(&flag_, &expected, 1,std::memory_order_release, std::memory_order_relaxed);
             syscall(SYS_futex, &flag_, FUTEX_WAKE, 1, nullptr, nullptr, 0);
         }
         return n; // -1: full
     }
 
     void wake_all() override{
-        atomic_store_explicit(&flag_, 1, std::memory_order_release);
+        std::atomic_store_explicit(&flag_, 2, std::memory_order_release);
         syscall(SYS_futex, &flag_, FUTEX_WAKE, INT_MAX, nullptr, nullptr, 0);
     }
 
@@ -64,7 +71,7 @@ public:
         int32_t n = shared_buf_->dequeue(out, len);
         if (n >= 0) return n;
         int expected = 1;
-        if (!atomic_compare_exchange_strong_explicit(&flag_, &expected, 0, std::memory_order_release, std::memory_order_relaxed)) {
+        if (!std::atomic_compare_exchange_strong_explicit(&flag_, &expected, 0, std::memory_order_release, std::memory_order_relaxed)) {
             // flag가 1이면 0으로 바꾸고 true 반환하고 이것이 반전됨 syscall 건너뜀
             // flag가 0이면 0으로 유지하고 false 반환하고 이것이 반전됨 syscall 들어감 
             syscall(SYS_futex, &flag_, FUTEX_WAIT, 0, nullptr, nullptr, 0);

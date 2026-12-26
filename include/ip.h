@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <string>
+#include <cwchar>
 
 
 struct Ip final {
@@ -23,6 +24,22 @@ struct Ip final {
 		ip_ = (a << 24) | (b << 16) | (c << 8) | d;
 	}
 
+	Ip(const std::wstring r)  {
+		unsigned int a, b, c, d;
+		int res = swscanf(
+			r.c_str(),
+			L"%u.%u.%u.%u",
+			&a, &b, &c, &d);
+
+		if (res != SIZE) {
+			fprintf(stderr, "Ip::Ip swscanf return %d r=%ls\n",
+				res, r.c_str());
+			return;
+		}
+
+		ip_ = (a << 24) | (b << 16) | (c << 8) | d;
+	}
+
 	// casting operator
 	operator uint32_t() const { return ip_; } // default
 	
@@ -34,6 +51,18 @@ struct Ip final {
 			(ip_ & 0x0000FF00) >> 8,
 			(ip_ & 0x000000FF));
 		return std::string(buf);
+	}
+
+	explicit operator std::wstring() const {
+		wchar_t buf[32];
+
+		swprintf(buf, 32, L"%u.%u.%u.%u",
+			(ip_ & 0xFF000000) >> 24,
+			(ip_ & 0x00FF0000) >> 16,
+			(ip_ & 0x0000FF00) >> 8,
+			(ip_ & 0x000000FF));
+
+		return std::wstring(buf);
 	}
 
 	// comparison operator

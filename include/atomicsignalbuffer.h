@@ -24,53 +24,58 @@
  *  - 스레드 안전성과 반응성 모두 보장
  */
 
+ #pragma once
 
-#pragma once
-#include <iostream>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <iostream>
+#include <memory>
+#include <utility>
+
 #include "signalbuffer.h"
 
 class AtomicSignalBuffer : public SignalBuffer {
+private:
+    // 0: 대기 가능, 1: 큐 재확인, 2: 종료
     std::atomic<int> flag_;
-    std::atomic<bool> wake_all_flag_;
+
 public:
-    AtomicSignalBuffer(std::unique_ptr<SharedBuffer> shared_buf) : SignalBuffer(std::move(shared_buf)), flag_(0),wake_all_flag_(false) {}
+    AtomicSignalBuffer(std::unique_ptr<SharedBuffer> shared_buf) : SignalBuffer(std::move(shared_buf)), flag_(0) {}
 
     int32_t enqueue_wake(const uint8_t* data, size_t len) override {
         int32_t n = shared_buf_->enqueue(data, len);
-        if (n >=0) {
-            flag_.store(1, std::memory_order_release);
-            flag_.notify_one();  
-        }
-        else{
-            std::cout << "shared_buf_ is pull " << '\n';
-            flag_.store(1, std::memory_order_release);
+        int expected = 0;
+
+        if (n >= 0) {
+            flag_.compare_exchange_strong(expected, 1, std::memory_order_release, std::memory_order_relaxed);
             flag_.notify_one();
         }
+        else {
+            std::cout << "shared_buf_ is full" << '\n';
+            flag_.compare_exchange_strong(expected, 1, std::memory_order_release, std::memory_order_relaxed);
+            flag_.notify_one();
+        }
+
         return n; // -1: full
     }
 
+    // 풀 전체 종료 전용.
     void wake_all() override {
-        wake_all_flag_.store(true,std::memory_order_release);
-        flag_.store(1, std::memory_order_release);
+        flag_.store(2, std::memory_order_release);
         flag_.notify_all();
     }
 
     int32_t dequeue_wait(uint8_t* out, size_t len) override {
         int32_t n = shared_buf_->dequeue(out, len);
         if (n >= 0) return n;
+
         int expected = 1;
-        if(wake_all_flag_.load(std::memory_order_acquire)==true){
-            flag_.store(1, std::memory_order_release);
-            flag_.notify_all();
-            return -1;
-        }
         if (!flag_.compare_exchange_strong(expected, 0, std::memory_order_release, std::memory_order_relaxed)) {
-            // flag가 1이면 0으로 바꾸고 true 반환하고 이것이 반전됨 wait 건너뜀
-            // flag가 0이면 0으로 유지하고 false 반환하고 이것이 반전됨 wait 들어감 
+            // 현재 값이 0이면 대기하고, 2면 바로 반환한다.
             flag_.wait(0, std::memory_order_acquire);
         }
+
         return -1;
     }
 };

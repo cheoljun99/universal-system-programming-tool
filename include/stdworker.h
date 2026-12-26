@@ -1,4 +1,4 @@
-
+//예시
 #pragma once
 #include "stdthread.h"
 
