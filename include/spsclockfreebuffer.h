@@ -38,8 +38,8 @@ struct Slot {
 class SPSCLockFreeBuffer : public SharedBuffer{
 private:
     std::unique_ptr<Slot[]> buf_;
-    std::atomic<size_t> head_;
-    std::atomic<size_t> tail_;
+    alignas(64) std::atomic<size_t> head_;
+    alignas(64) std::atomic<size_t> tail_;
     size_t size_;
 public:
     SPSCLockFreeBuffer(size_t size): head_(0),tail_(0){
