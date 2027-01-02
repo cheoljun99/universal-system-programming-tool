@@ -2776,6 +2776,41 @@ int OsUtil::close_handle(HANDLE handle) {
         return raw_socket_fd;
     }
 
+    int OsUtil::get_l3_raw_socket_fd(const char* source_nic){
+        int raw_socket_fd = socket(AF_INET, SOCK_RAW, IPPROTO_RAW);
+        if (raw_socket_fd == -1) {
+            std::cerr << "[ERROR] SOCK_RAW socket syscall : "
+                    << std::strerror(errno) << '\n';
+            return -1;
+        }
+
+        // 송신 인터페이스 바인딩
+        if (setsockopt(raw_socket_fd, SOL_SOCKET, SO_BINDTODEVICE,
+                    source_nic, std::strlen(source_nic) + 1) < 0) {
+            std::cerr << "[ERROR] SOCK_RAW setsockopt SO_BINDTODEVICE : "
+                    << std::strerror(errno) << '\n';
+            close(raw_socket_fd);
+            return -1;
+        }
+
+        return raw_socket_fd;
+    }
+
+    int OsUtil::connect_l3_raw_socket(int raw_socket_fd, uint32_t dest_ip){
+        struct sockaddr_in saddr{};
+        saddr.sin_family = AF_INET;
+        saddr.sin_addr.s_addr = htonl(dest_ip);
+        saddr.sin_port = 0;
+
+        if(connect(raw_socket_fd, (struct sockaddr*)&saddr, sizeof(saddr)) < 0){
+            std::cerr << "[ERROR] SOCK_RAW connect : "
+                    << std::strerror(errno) << '\n';
+            return -1;
+        }
+
+        return 0;
+    }
+
     int OsUtil::set_bpf_filter(int fd, const std::string& filter_str){
         pcap_t* dummy_handle = pcap_open_dead(DLT_EN10MB, MAX_BUFFER_SIZE);
         if (!dummy_handle) {
