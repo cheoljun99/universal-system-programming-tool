@@ -30,11 +30,11 @@
 
 class alignas(64) SpinLock {
 private:
-    std::atomic_flag flag_;  // 락 상태 플래그 (true = locked)
+    std::atomic_flag flag_; // 락 상태 플래그 (true = locked)
 
 public:
     // 생성자에서 초기화
-    SpinLock() : flag_(ATOMIC_FLAG_INIT) {}
+    SpinLock() : flag_{} {}
 
     // 락 획득 (blocking)
     inline void lock() {
