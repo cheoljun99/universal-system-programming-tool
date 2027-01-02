@@ -1,11 +1,11 @@
 //예시
 #pragma once
 
-#include "pthread.h"
+#include "posixthread.h"
 
-class PWorker : public PThread{
+class PosixTWorker : public PosixThread{
 public:
-	~PWorker() override {
+	~PosixTWorker() override {
         stop_thread();
     }
 private:

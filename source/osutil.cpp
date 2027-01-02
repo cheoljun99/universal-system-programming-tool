@@ -371,6 +371,142 @@ bool OsUtil::disable_offload(const char* source_nic)
         return false;
     }
 
+    // NIC의 Offload 지원 기능을 저장할 구조체
+    NDIS_OFFLOAD capabilities{};
+
+    // 구조체 버퍼 크기
+    size_t capabilities_size = sizeof(capabilities);
+
+    // NIC의 Offload 지원 기능 조회
+    int query_result = pcap_oid_get_request(
+        handle,
+        OID_TCP_OFFLOAD_HARDWARE_CAPABILITIES,
+        &capabilities,
+        &capabilities_size
+    );
+
+    // 조회 실패 처리
+    if (query_result != 0) {
+        std::cerr << "[ERROR] Offload capabilities query : "
+            << pcap_geterr(handle) << '\n';
+
+        pcap_close(handle);
+        return false;
+    }
+
+    // 조회 결과 출력
+    std::cout << "Offload capabilities query success\n";
+
+    std::cout << "Revision : "
+        << static_cast<int>(capabilities.Header.Revision)
+        << '\n';
+
+    std::cout << "Header Size : "
+        << capabilities.Header.Size
+        << '\n';
+
+    std::cout << "Returned Size : "
+        << capabilities_size
+        << '\n';
+
+    /////
+    // 반환된 Offload 지원 정보 구조체 검증
+    if (capabilities_size < sizeof(NDIS_OBJECT_HEADER) ||
+        capabilities_size > sizeof(NDIS_OFFLOAD) ||
+        capabilities.Header.Type != NDIS_OBJECT_TYPE_OFFLOAD ||
+        capabilities.Header.Revision < NDIS_OFFLOAD_REVISION_1 ||
+        capabilities.Header.Size < NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_1 ||
+        capabilities.Header.Size > capabilities_size) {
+
+        std::cerr << "[ERROR] Invalid offload structure\n";
+
+        pcap_close(handle);
+        return false;
+    }
+    /////
+
+
+    // NIC의 Offload 지원 정보 출력
+    std::cout << "\n===== HARDWARE CAPABILITIES =====\n";
+
+    // Checksum Offload
+    std::cout << "IPv4 Checksum TX : "
+        << capabilities.Checksum.IPv4Transmit.IpChecksum << '\n';
+
+    std::cout << "IPv4 Checksum RX : "
+        << capabilities.Checksum.IPv4Receive.IpChecksum << '\n';
+
+    std::cout << "TCP IPv4 TX : "
+        << capabilities.Checksum.IPv4Transmit.TcpChecksum << '\n';
+
+    std::cout << "TCP IPv4 RX : "
+        << capabilities.Checksum.IPv4Receive.TcpChecksum << '\n';
+
+    std::cout << "UDP IPv4 TX : "
+        << capabilities.Checksum.IPv4Transmit.UdpChecksum << '\n';
+
+    std::cout << "UDP IPv4 RX : "
+        << capabilities.Checksum.IPv4Receive.UdpChecksum << '\n';
+
+    std::cout << "TCP IPv6 TX : "
+        << capabilities.Checksum.IPv6Transmit.TcpChecksum << '\n';
+
+    std::cout << "TCP IPv6 RX : "
+        << capabilities.Checksum.IPv6Receive.TcpChecksum << '\n';
+
+    std::cout << "UDP IPv6 TX : "
+        << capabilities.Checksum.IPv6Transmit.UdpChecksum << '\n';
+
+    std::cout << "UDP IPv6 RX : "
+        << capabilities.Checksum.IPv6Receive.UdpChecksum << '\n';
+
+    // LSO
+    std::cout << "LSOv1 IPv4 MaxSize : "
+        << capabilities.LsoV1.IPv4.MaxOffLoadSize << '\n';
+
+    std::cout << "LSOv2 IPv4 MaxSize : "
+        << capabilities.LsoV2.IPv4.MaxOffLoadSize << '\n';
+
+    std::cout << "LSOv2 IPv6 MaxSize : "
+        << capabilities.LsoV2.IPv6.MaxOffLoadSize << '\n';
+
+    // RSC
+#if defined(NDIS_OFFLOAD_REVISION_3) && defined(NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_3)
+    if (capabilities.Header.Revision >= NDIS_OFFLOAD_REVISION_3 &&
+        capabilities.Header.Size >= NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_3) {
+
+        std::cout << "RSC IPv4 : "
+            << static_cast<int>(capabilities.Rsc.IPv4.Enabled) << '\n';
+
+        std::cout << "RSC IPv6 : "
+            << static_cast<int>(capabilities.Rsc.IPv6.Enabled) << '\n';
+    }
+#endif
+
+
+    // USO
+#if defined(NDIS_OFFLOAD_REVISION_6) && defined(NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_6)
+    if (capabilities.Header.Revision >= NDIS_OFFLOAD_REVISION_6 &&
+        capabilities.Header.Size >= NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_6) {
+
+        std::cout << "USO IPv4 MaxSize : "
+            << capabilities.UdpSegmentation.IPv4.MaxOffLoadSize << '\n';
+
+        std::cout << "USO IPv6 MaxSize : "
+            << capabilities.UdpSegmentation.IPv6.MaxOffLoadSize << '\n';
+    }
+#endif
+
+    // UDP RSC (URO)
+#if defined(NDIS_OFFLOAD_REVISION_8) && defined(NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_8)
+    if (capabilities.Header.Revision >= NDIS_OFFLOAD_REVISION_8 &&
+        capabilities.Header.Size >= NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_8) {
+
+        std::cout << "UDP RSC : "
+            << static_cast<int>(capabilities.UdpRsc.Enabled) << '\n';
+    }
+#endif
+
     // NDIS(Network Driver Interface Specification)
     // Windows 네트워크 드라이버와 상위 네트워크 구성 요소 사이의
     // 표준 인터페이스
@@ -379,20 +515,26 @@ bool OsUtil::disable_offload(const char* source_nic)
     // 전체 멤버를 0으로 초기화
     // Offload 설정 필드에서 NO_CHANGE에 해당하는 값은
     // 기존 설정을 변경하지 않음을 의미함
+    // NIC의 Offload 설정을 변경하기 위한 NDIS 구조체
+    // 전체 멤버를 0(NO_CHANGE)으로 초기화
     NDIS_OFFLOAD_PARAMETERS params{};
+
+    // 비활성화할 Offload 기능이 존재하는지 확인
+    bool need_update = false;
 
     // --------------------------------------------------------
     // NDIS 구조체 헤더 설정
     // --------------------------------------------------------
 
     // NDIS 구조체의 객체 유형 지정
-    params.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
     // 사용할 NDIS_OFFLOAD_PARAMETERS 구조체의 개정 버전 지정
-    // Revision 5는 USO 관련 설정 필드를 포함함
-    params.Header.Revision = NDIS_OFFLOAD_PARAMETERS_REVISION_5;
     // 지정한 구조체 개정 버전에 대응하는 크기 설정
     // 컴파일에 사용된 전체 구조체 크기 대신 Revision에 맞는 크기를 전달
-    params.Header.Size = NDIS_SIZEOF_OFFLOAD_PARAMETERS_REVISION_5;
+    // NDIS 구조체 헤더 설정
+    // 기본적으로 Revision 1을 사용
+    params.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+    params.Header.Revision = NDIS_OFFLOAD_PARAMETERS_REVISION_1;
+    params.Header.Size = NDIS_SIZEOF_OFFLOAD_PARAMETERS_REVISION_1;
 
     // --------------------------------------------------------
     // IPv4 Header Checksum Offload 비활성화
@@ -401,7 +543,12 @@ bool OsUtil::disable_offload(const char* source_nic)
     // NIC에서 수행하는 IPv4 헤더 체크섬 계산 및 검증 기능 비활성화
     // TX : 송신 시 IPv4 헤더 체크섬 계산
     // RX : 수신 시 IPv4 헤더 체크섬 검증
-    params.IPv4Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_DISABLED;
+    if (capabilities.Checksum.IPv4Transmit.IpChecksum ||
+        capabilities.Checksum.IPv4Receive.IpChecksum) {
+
+        params.IPv4Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_DISABLED;
+        need_update = true;
+    }
 
 
     // --------------------------------------------------------
@@ -409,20 +556,46 @@ bool OsUtil::disable_offload(const char* source_nic)
     // --------------------------------------------------------
 
     // IPv4 기반 TCP 패킷의 송수신 체크섬 오프로드 비활성화
-    params.TCPIPv4Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_DISABLED;
+    // IPv4 기반 TCP Checksum Offload
+    if (capabilities.Checksum.IPv4Transmit.TcpChecksum ||
+        capabilities.Checksum.IPv4Receive.TcpChecksum) {
 
+        params.TCPIPv4Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_DISABLED;
+        need_update = true;
+    }
+
+    // IPv6 기반 TCP Checksum Offload
     // IPv6 기반 TCP 패킷의 송수신 체크섬 오프로드 비활성화
-    params.TCPIPv6Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_DISABLED;
+    if (capabilities.Checksum.IPv6Transmit.TcpChecksum ||
+        capabilities.Checksum.IPv6Receive.TcpChecksum) {
+
+        params.TCPIPv6Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_DISABLED;
+        need_update = true;
+    }
 
     // --------------------------------------------------------
     // UDP Checksum Offload 비활성화
     // --------------------------------------------------------
 
+    
+    // IPv4 기반 UDP Checksum Offload
     // IPv4 기반 UDP 패킷의 송수신 체크섬 오프로드 비활성화
-    params.UDPIPv4Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_DISABLED;
+    if (capabilities.Checksum.IPv4Transmit.UdpChecksum ||
+        capabilities.Checksum.IPv4Receive.UdpChecksum) {
 
+        params.UDPIPv4Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_DISABLED;
+        need_update = true;
+    }
+
+    // IPv6 기반 UDP Checksum Offload
     // IPv6 기반 UDP 패킷의 송수신 체크섬 오프로드 비활성화
-    params.UDPIPv6Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_DISABLED;
+    if (capabilities.Checksum.IPv6Transmit.UdpChecksum ||
+        capabilities.Checksum.IPv6Receive.UdpChecksum) {
+
+        params.UDPIPv6Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_DISABLED;
+        need_update = true;
+    }
+
 
     // --------------------------------------------------------
     // LSO(Large Send Offload) 비활성화
@@ -434,43 +607,155 @@ bool OsUtil::disable_offload(const char* source_nic)
     // Linux의 TSO(TCP Segmentation Offload)와 유사한 기능
 
     // LSO Version 1 비활성화
-    params.LsoV1 = NDIS_OFFLOAD_PARAMETERS_LSOV1_DISABLED;
+    // LSO Version 1 IPv4
+    if (capabilities.LsoV1.IPv4.Encapsulation != NDIS_ENCAPSULATION_NOT_SUPPORTED &&
+        capabilities.LsoV1.IPv4.MaxOffLoadSize > 0) {
+
+        params.LsoV1 = NDIS_OFFLOAD_PARAMETERS_LSOV1_DISABLED;
+        need_update = true;
+    }
 
     // IPv4 기반 LSO Version 2 비활성화
-    params.LsoV2IPv4 = NDIS_OFFLOAD_PARAMETERS_LSOV2_DISABLED;
+    // LSO Version 2 IPv4
+    if (capabilities.LsoV2.IPv4.Encapsulation != NDIS_ENCAPSULATION_NOT_SUPPORTED &&
+        capabilities.LsoV2.IPv4.MaxOffLoadSize > 0) {
+
+        params.LsoV2IPv4 = NDIS_OFFLOAD_PARAMETERS_LSOV2_DISABLED;
+        need_update = true;
+    }
+
 
     // IPv6 기반 LSO Version 2 비활성화
-    params.LsoV2IPv6 = NDIS_OFFLOAD_PARAMETERS_LSOV2_DISABLED;
+    // LSO Version 2 IPv6
+    if (capabilities.LsoV2.IPv6.Encapsulation != NDIS_ENCAPSULATION_NOT_SUPPORTED &&
+        capabilities.LsoV2.IPv6.MaxOffLoadSize > 0) {
+
+        params.LsoV2IPv6 = NDIS_OFFLOAD_PARAMETERS_LSOV2_DISABLED;
+        need_update = true;
+    }
+
 
 
     // --------------------------------------------------------
     // RSC(Receive Segment Coalescing) 비활성화
     // --------------------------------------------------------
 
+#if defined(NDIS_OFFLOAD_REVISION_3) && \
+    defined(NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_3) && \
+    defined(NDIS_OFFLOAD_PARAMETERS_REVISION_3) && \
+    defined(NDIS_SIZEOF_OFFLOAD_PARAMETERS_REVISION_3)
+
     // RSC:
     // 수신한 여러 TCP 세그먼트를 하나의 큰 데이터 단위로 병합하여
     // 상위 네트워크 스택의 패킷 처리 횟수를 줄이는 기능
     // Linux의 GRO(Generic Receive Offload)와 유사한 기능
 
-    // IPv4 기반 RSC 비활성화
-    params.RscIPv4 = NDIS_OFFLOAD_PARAMETERS_RSC_DISABLED;
-    // IPv6 기반 RSC 비활성화
-    params.RscIPv6 = NDIS_OFFLOAD_PARAMETERS_RSC_DISABLED;
+    if (capabilities.Header.Revision >= NDIS_OFFLOAD_REVISION_3 &&
+        capabilities.Header.Size >= NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_3) {
+
+        // IPv4 기반 RSC
+        if (capabilities.Rsc.IPv4.Enabled) {
+            params.RscIPv4 = NDIS_OFFLOAD_PARAMETERS_RSC_DISABLED;
+            need_update = true;
+        }
+
+        // IPv6 기반 RSC
+        if (capabilities.Rsc.IPv6.Enabled) {
+            params.RscIPv6 = NDIS_OFFLOAD_PARAMETERS_RSC_DISABLED;
+            need_update = true;
+        }
+
+        // RSC 설정이 필요한 경우 Revision 3 사용
+        if (capabilities.Rsc.IPv4.Enabled ||
+            capabilities.Rsc.IPv6.Enabled) {
+
+            params.Header.Revision = NDIS_OFFLOAD_PARAMETERS_REVISION_3;
+            params.Header.Size = NDIS_SIZEOF_OFFLOAD_PARAMETERS_REVISION_3;
+        }
+    }
+
+#endif
 
     // --------------------------------------------------------
     // USO(UDP Segmentation Offload) 비활성화
     // --------------------------------------------------------
-
+#if defined(NDIS_OFFLOAD_REVISION_6) && \
+    defined(NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_6) && \
+    defined(NDIS_OFFLOAD_PARAMETERS_REVISION_5) && \
+    defined(NDIS_SIZEOF_OFFLOAD_PARAMETERS_REVISION_5)
     // USO:
     // 큰 UDP 송신 데이터를 여러 개의 UDP 데이터그램으로
     // 분할하는 작업을 NIC 측에 위임하는 기능
     // TCP의 LSO에 대응하는 UDP 송신 오프로드 기능
 
-    // IPv4 기반 UDP Segmentation Offload 비활성화
-    params.UdpSegmentation.IPv4 = NDIS_OFFLOAD_PARAMETERS_USO_DISABLED;
+    if (capabilities.Header.Revision >= NDIS_OFFLOAD_REVISION_6 &&
+        capabilities.Header.Size >= NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_6) {
 
-    // IPv6 기반 UDP Segmentation Offload 비활성화
-    params.UdpSegmentation.IPv6 = NDIS_OFFLOAD_PARAMETERS_USO_DISABLED;
+        // IPv4 기반 USO
+        if (capabilities.UdpSegmentation.IPv4.Encapsulation != NDIS_ENCAPSULATION_NOT_SUPPORTED &&
+            capabilities.UdpSegmentation.IPv4.MaxOffLoadSize > 0) {
+
+            params.UdpSegmentation.IPv4 = NDIS_OFFLOAD_PARAMETERS_USO_DISABLED;
+            need_update = true;
+        }
+
+        // IPv6 기반 USO
+        if (capabilities.UdpSegmentation.IPv6.Encapsulation != NDIS_ENCAPSULATION_NOT_SUPPORTED &&
+            capabilities.UdpSegmentation.IPv6.MaxOffLoadSize > 0) {
+
+            params.UdpSegmentation.IPv6 = NDIS_OFFLOAD_PARAMETERS_USO_DISABLED;
+            need_update = true;
+        }
+
+        // USO 설정이 필요한 경우 Revision 5 사용
+        if (params.UdpSegmentation.IPv4 == NDIS_OFFLOAD_PARAMETERS_USO_DISABLED ||
+            params.UdpSegmentation.IPv6 == NDIS_OFFLOAD_PARAMETERS_USO_DISABLED) {
+
+            params.Header.Revision = NDIS_OFFLOAD_PARAMETERS_REVISION_5;
+            params.Header.Size = NDIS_SIZEOF_OFFLOAD_PARAMETERS_REVISION_5;
+        }
+    }
+
+#endif
+
+    // --------------------------------------------------------
+    // UDP RSC(URO) 비활성화
+    // --------------------------------------------------------
+
+#if defined(NDIS_OFFLOAD_REVISION_8) && \
+    defined(NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_8) && \
+    defined(NDIS_OFFLOAD_PARAMETERS_REVISION_6) && \
+    defined(NDIS_SIZEOF_OFFLOAD_PARAMETERS_REVISION_6) && \
+    defined(NDIS_OFFLOAD_PARAMETERS_UDP_RSC_DISABLED)
+
+    if (capabilities.Header.Revision >= NDIS_OFFLOAD_REVISION_8 &&
+        capabilities.Header.Size >= NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_8) {
+
+        if (capabilities.UdpRsc.Enabled) {
+
+            params.UdpRsc.Enabled =
+                NDIS_OFFLOAD_PARAMETERS_UDP_RSC_DISABLED;
+
+            params.Header.Revision = NDIS_OFFLOAD_PARAMETERS_REVISION_6;
+            params.Header.Size = NDIS_SIZEOF_OFFLOAD_PARAMETERS_REVISION_6;
+
+            need_update = true;
+        }
+    }
+
+#endif
+
+    // --------------------------------------------------------
+    // 비활성화할 Offload 기능이 없는 경우
+    // --------------------------------------------------------
+
+    if (!need_update) {
+        std::cout << "No supported offload features to disable\n";
+
+        pcap_close(handle);
+        return true;
+    }
+
 
     // --------------------------------------------------------
     // NDIS OID 설정 요청
@@ -483,7 +768,19 @@ bool OsUtil::disable_offload(const char* source_nic)
     // NDIS에 전달할 설정 구조체의 크기
     // pcap_oid_set_request()에서 크기 정보에 접근할 수 있도록
     // size_t 변수로 선언한 뒤 주소를 전달
-    size_t size = params.Header.Size;
+
+    std::cout << "\n===== OFFLOAD PARAMETERS =====\n";
+
+    std::cout << "Revision : "
+        << static_cast<int>(params.Header.Revision) << '\n';
+
+    std::cout << "Size : " << params.Header.Size << '\n';
+
+    //size_t size = params.Header.Size;
+    size_t size = sizeof(params);
+
+    std::cout << "NDIS_OFFLOAD_PARAMETERS Size : "
+        << sizeof(params) << '\n';
 
     // Npcap을 통해 NIC의 NDIS Offload 설정 변경 요청
     int result = pcap_oid_set_request(
@@ -492,6 +789,8 @@ bool OsUtil::disable_offload(const char* source_nic)
         &params,
         &size
     );
+
+
 
     // NDIS OID 설정 요청 실패 시 오류 메시지 출력
     // 성공 시 0, 실패 시 오류 코드 반환
@@ -515,9 +814,11 @@ bool OsUtil::disable_offload(const char* source_nic)
 bool OsUtil::enable_offload(const char* source_nic)
 {
     // source_nic : Windows NIC의 Friendly Name (예: "Wi-Fi")
-    // 반환값: OID 설정 요청 성공 시 true, 실패 시 false
+    // 반환값: OID 설정 요청 성공 또는 변경 대상 없음 시 true, 실패 시 false
 
     // NIC의 Friendly Name을 사용하여 Adapter Name 조회
+    // Friendly Name 예시 : Wi-Fi
+    // Adapter Name 예시 : {D96B3441-930F-4B81-9D65-AF78B3540923}
     std::string adapter_name =
         OsUtil::get_source_nic_adapter_name(source_nic);
 
@@ -528,16 +829,18 @@ bool OsUtil::enable_offload(const char* source_nic)
     }
 
     // Npcap에서 사용하는 네트워크 장치 이름 생성
+    // NPF : NetGroup Packet Filter
     // Npcap 장치는 일반적으로 \Device\NPF_{GUID} 형태로 식별됨
     std::string device = "\\Device\\NPF_" + adapter_name;
 
     // Npcap API 호출 실패 시 오류 메시지를 전달받을 버퍼
+    // PCAP_ERRBUF_SIZE : Npcap에서 정의한 오류 메시지 버퍼 크기
     char errbuf[PCAP_ERRBUF_SIZE] = {};
 
     // 지정된 NIC에 접근하기 위한 Npcap 핸들 생성
     pcap_t* handle = pcap_open_live(
         device.c_str(),         // Npcap 장치 이름
-        65535,                  // Snap Length
+        65535,                  // Snap Length: 패킷당 최대 캡처 바이트 수
         0,                      // Promiscuous Mode 비활성화
         100,                    // 패킷 캡처 버퍼 타임아웃(ms)
         errbuf                  // 오류 메시지 저장 버퍼
@@ -550,24 +853,165 @@ bool OsUtil::enable_offload(const char* source_nic)
         return false;
     }
 
+    // NIC의 Offload 지원 기능을 저장할 구조체
+    NDIS_OFFLOAD capabilities{};
+
+    // 구조체 버퍼 크기
+    size_t capabilities_size = sizeof(capabilities);
+
+    // NIC의 Offload 지원 기능 조회
+    int query_result = pcap_oid_get_request(
+        handle,
+        OID_TCP_OFFLOAD_HARDWARE_CAPABILITIES,
+        &capabilities,
+        &capabilities_size
+    );
+
+    // 조회 실패 처리
+    if (query_result != 0) {
+        std::cerr << "[ERROR] Offload capabilities query : "
+            << pcap_geterr(handle) << '\n';
+
+        pcap_close(handle);
+        return false;
+    }
+
+    // 조회 결과 출력
+    std::cout << "Offload capabilities query success\n";
+
+    std::cout << "Revision : "
+        << static_cast<int>(capabilities.Header.Revision)
+        << '\n';
+
+    std::cout << "Header Size : "
+        << capabilities.Header.Size
+        << '\n';
+
+    std::cout << "Returned Size : "
+        << capabilities_size
+        << '\n';
+
+    // 반환된 Offload 지원 정보 구조체 검증
+    if (capabilities_size < sizeof(NDIS_OBJECT_HEADER) ||
+        capabilities_size > sizeof(NDIS_OFFLOAD) ||
+        capabilities.Header.Type != NDIS_OBJECT_TYPE_OFFLOAD ||
+        capabilities.Header.Revision < NDIS_OFFLOAD_REVISION_1 ||
+        capabilities.Header.Size < NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_1 ||
+        capabilities.Header.Size > capabilities_size) {
+
+        std::cerr << "[ERROR] Invalid offload structure\n";
+
+        pcap_close(handle);
+        return false;
+    }
+
+    // NIC의 Offload 지원 정보 출력
+    std::cout << "\n===== HARDWARE CAPABILITIES =====\n";
+
+    // Checksum Offload
+    std::cout << "IPv4 Checksum TX : "
+        << capabilities.Checksum.IPv4Transmit.IpChecksum << '\n';
+
+    std::cout << "IPv4 Checksum RX : "
+        << capabilities.Checksum.IPv4Receive.IpChecksum << '\n';
+
+    std::cout << "TCP IPv4 TX : "
+        << capabilities.Checksum.IPv4Transmit.TcpChecksum << '\n';
+
+    std::cout << "TCP IPv4 RX : "
+        << capabilities.Checksum.IPv4Receive.TcpChecksum << '\n';
+
+    std::cout << "UDP IPv4 TX : "
+        << capabilities.Checksum.IPv4Transmit.UdpChecksum << '\n';
+
+    std::cout << "UDP IPv4 RX : "
+        << capabilities.Checksum.IPv4Receive.UdpChecksum << '\n';
+
+    std::cout << "TCP IPv6 TX : "
+        << capabilities.Checksum.IPv6Transmit.TcpChecksum << '\n';
+
+    std::cout << "TCP IPv6 RX : "
+        << capabilities.Checksum.IPv6Receive.TcpChecksum << '\n';
+
+    std::cout << "UDP IPv6 TX : "
+        << capabilities.Checksum.IPv6Transmit.UdpChecksum << '\n';
+
+    std::cout << "UDP IPv6 RX : "
+        << capabilities.Checksum.IPv6Receive.UdpChecksum << '\n';
+
+    // LSO
+    std::cout << "LSOv1 IPv4 MaxSize : "
+        << capabilities.LsoV1.IPv4.MaxOffLoadSize << '\n';
+
+    std::cout << "LSOv2 IPv4 MaxSize : "
+        << capabilities.LsoV2.IPv4.MaxOffLoadSize << '\n';
+
+    std::cout << "LSOv2 IPv6 MaxSize : "
+        << capabilities.LsoV2.IPv6.MaxOffLoadSize << '\n';
+
+    // RSC
+#if defined(NDIS_OFFLOAD_REVISION_3) && defined(NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_3)
+    if (capabilities.Header.Revision >= NDIS_OFFLOAD_REVISION_3 &&
+        capabilities.Header.Size >= NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_3) {
+
+        std::cout << "RSC IPv4 : "
+            << static_cast<int>(capabilities.Rsc.IPv4.Enabled) << '\n';
+
+        std::cout << "RSC IPv6 : "
+            << static_cast<int>(capabilities.Rsc.IPv6.Enabled) << '\n';
+    }
+#endif
+
+    // USO
+#if defined(NDIS_OFFLOAD_REVISION_6) && defined(NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_6)
+    if (capabilities.Header.Revision >= NDIS_OFFLOAD_REVISION_6 &&
+        capabilities.Header.Size >= NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_6) {
+
+        std::cout << "USO IPv4 MaxSize : "
+            << capabilities.UdpSegmentation.IPv4.MaxOffLoadSize << '\n';
+
+        std::cout << "USO IPv6 MaxSize : "
+            << capabilities.UdpSegmentation.IPv6.MaxOffLoadSize << '\n';
+    }
+#endif
+
+    // UDP RSC (URO)
+#if defined(NDIS_OFFLOAD_REVISION_8) && defined(NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_8)
+    if (capabilities.Header.Revision >= NDIS_OFFLOAD_REVISION_8 &&
+        capabilities.Header.Size >= NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_8) {
+
+        std::cout << "UDP RSC : "
+            << static_cast<int>(capabilities.UdpRsc.Enabled) << '\n';
+    }
+#endif
+
+    // NDIS(Network Driver Interface Specification)
+   // Windows 네트워크 드라이버와 상위 네트워크 구성 요소 사이의
+   // 표준 인터페이스
+
     // NIC의 Offload 설정을 변경하기 위한 NDIS 구조체
     // 전체 멤버를 0으로 초기화
     // NO_CHANGE에 해당하는 필드는 기존 설정을 유지함
+    // Offload 설정 필드에서 NO_CHANGE에 해당하는 값은
+    // 기존 설정을 변경하지 않음을 의미함
     NDIS_OFFLOAD_PARAMETERS params{};
+
+    // 활성화할 Offload 기능이 존재하는지 확인
+    bool need_update = false;
 
     // --------------------------------------------------------
     // NDIS 구조체 헤더 설정
     // --------------------------------------------------------
 
     // NDIS 구조체의 객체 유형 지정
-    params.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
-
     // 사용할 NDIS_OFFLOAD_PARAMETERS 구조체의 개정 버전 지정
-    // Revision 5는 USO 관련 설정 필드를 포함함
-    params.Header.Revision = NDIS_OFFLOAD_PARAMETERS_REVISION_5;
-
     // 지정한 구조체 개정 버전에 대응하는 크기 설정
-    params.Header.Size = NDIS_SIZEOF_OFFLOAD_PARAMETERS_REVISION_5;
+    // NDIS 구조체의 객체 유형 지정
+    // 기본적으로 Revision 1을 사용
+    params.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+    params.Header.Revision = NDIS_OFFLOAD_PARAMETERS_REVISION_1;
+    params.Header.Size = NDIS_SIZEOF_OFFLOAD_PARAMETERS_REVISION_1;
+
 
     // --------------------------------------------------------
     // IPv4 Header Checksum Offload 활성화
@@ -576,27 +1020,106 @@ bool OsUtil::enable_offload(const char* source_nic)
     // NIC에서 수행하는 IPv4 헤더 체크섬 계산 및 검증 기능 활성화
     // TX : 송신 시 IPv4 헤더 체크섬 계산
     // RX : 수신 시 IPv4 헤더 체크섬 검증
-    params.IPv4Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_ENABLED;
+    if (capabilities.Checksum.IPv4Transmit.IpChecksum &&
+        capabilities.Checksum.IPv4Receive.IpChecksum) {
+
+        params.IPv4Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_ENABLED;
+        need_update = true;
+    }
+    else if (capabilities.Checksum.IPv4Transmit.IpChecksum) {
+
+        params.IPv4Checksum = NDIS_OFFLOAD_PARAMETERS_TX_ENABLED_RX_DISABLED;
+        need_update = true;
+    }
+    else if (capabilities.Checksum.IPv4Receive.IpChecksum) {
+
+        params.IPv4Checksum = NDIS_OFFLOAD_PARAMETERS_RX_ENABLED_TX_DISABLED;
+        need_update = true;
+    }
 
     // --------------------------------------------------------
     // TCP Checksum Offload 활성화
     // --------------------------------------------------------
 
     // IPv4 기반 TCP 패킷의 송수신 체크섬 오프로드 활성화
-    params.TCPIPv4Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_ENABLED;
+    // IPv4 기반 TCP Checksum Offload
+    if (capabilities.Checksum.IPv4Transmit.TcpChecksum &&
+        capabilities.Checksum.IPv4Receive.TcpChecksum) {
+
+        params.TCPIPv4Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_ENABLED;
+        need_update = true;
+    }
+    else if (capabilities.Checksum.IPv4Transmit.TcpChecksum) {
+
+        params.TCPIPv4Checksum = NDIS_OFFLOAD_PARAMETERS_TX_ENABLED_RX_DISABLED;
+        need_update = true;
+    }
+    else if (capabilities.Checksum.IPv4Receive.TcpChecksum) {
+
+        params.TCPIPv4Checksum = NDIS_OFFLOAD_PARAMETERS_RX_ENABLED_TX_DISABLED;
+        need_update = true;
+    }
 
     // IPv6 기반 TCP 패킷의 송수신 체크섬 오프로드 활성화
-    params.TCPIPv6Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_ENABLED;
+    // IPv6 기반 TCP Checksum Offload
+    if (capabilities.Checksum.IPv6Transmit.TcpChecksum &&
+        capabilities.Checksum.IPv6Receive.TcpChecksum) {
+
+        params.TCPIPv6Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_ENABLED;
+        need_update = true;
+    }
+    else if (capabilities.Checksum.IPv6Transmit.TcpChecksum) {
+
+        params.TCPIPv6Checksum = NDIS_OFFLOAD_PARAMETERS_TX_ENABLED_RX_DISABLED;
+        need_update = true;
+    }
+    else if (capabilities.Checksum.IPv6Receive.TcpChecksum) {
+
+        params.TCPIPv6Checksum = NDIS_OFFLOAD_PARAMETERS_RX_ENABLED_TX_DISABLED;
+        need_update = true;
+    }
 
     // --------------------------------------------------------
     // UDP Checksum Offload 활성화
     // --------------------------------------------------------
 
-    // IPv4 기반 UDP 패킷의 송수신 체크섬 오프로드 활성화
-    params.UDPIPv4Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_ENABLED;
+    // IPv4 기반 UDP Checksum Offload
+    // IPv4 기반 UDP Checksum Offload
+    if (capabilities.Checksum.IPv4Transmit.UdpChecksum &&
+        capabilities.Checksum.IPv4Receive.UdpChecksum) {
+
+        params.UDPIPv4Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_ENABLED;
+        need_update = true;
+    }
+    else if (capabilities.Checksum.IPv4Transmit.UdpChecksum) {
+
+        params.UDPIPv4Checksum = NDIS_OFFLOAD_PARAMETERS_TX_ENABLED_RX_DISABLED;
+        need_update = true;
+    }
+    else if (capabilities.Checksum.IPv4Receive.UdpChecksum) {
+
+        params.UDPIPv4Checksum = NDIS_OFFLOAD_PARAMETERS_RX_ENABLED_TX_DISABLED;
+        need_update = true;
+    }
 
     // IPv6 기반 UDP 패킷의 송수신 체크섬 오프로드 활성화
-    params.UDPIPv6Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_ENABLED;
+    // IPv6 기반 UDP Checksum Offload
+    if (capabilities.Checksum.IPv6Transmit.UdpChecksum &&
+        capabilities.Checksum.IPv6Receive.UdpChecksum) {
+
+        params.UDPIPv6Checksum = NDIS_OFFLOAD_PARAMETERS_TX_RX_ENABLED;
+        need_update = true;
+    }
+    else if (capabilities.Checksum.IPv6Transmit.UdpChecksum) {
+
+        params.UDPIPv6Checksum = NDIS_OFFLOAD_PARAMETERS_TX_ENABLED_RX_DISABLED;
+        need_update = true;
+    }
+    else if (capabilities.Checksum.IPv6Receive.UdpChecksum) {
+
+        params.UDPIPv6Checksum = NDIS_OFFLOAD_PARAMETERS_RX_ENABLED_TX_DISABLED;
+        need_update = true;
+    }
 
     // --------------------------------------------------------
     // LSO(Large Send Offload) 활성화
@@ -606,46 +1129,172 @@ bool OsUtil::enable_offload(const char* source_nic)
     // NIC 측에서 전송 가능한 크기의 TCP 세그먼트로 분할
 
     // LSO Version 1 활성화
-    params.LsoV1 = NDIS_OFFLOAD_PARAMETERS_LSOV1_ENABLED;
+    // LSO Version 1 IPv4
+    if (capabilities.LsoV1.IPv4.Encapsulation != NDIS_ENCAPSULATION_NOT_SUPPORTED &&
+        capabilities.LsoV1.IPv4.MaxOffLoadSize > 0) {
+
+        params.LsoV1 = NDIS_OFFLOAD_PARAMETERS_LSOV1_ENABLED;
+        need_update = true;
+    }
 
     // IPv4 기반 LSO Version 2 활성화
-    params.LsoV2IPv4 = NDIS_OFFLOAD_PARAMETERS_LSOV2_ENABLED;
+    // LSO Version 2 IPv4
+    if (capabilities.LsoV2.IPv4.Encapsulation != NDIS_ENCAPSULATION_NOT_SUPPORTED &&
+        capabilities.LsoV2.IPv4.MaxOffLoadSize > 0) {
+
+        params.LsoV2IPv4 = NDIS_OFFLOAD_PARAMETERS_LSOV2_ENABLED;
+        need_update = true;
+    }
 
     // IPv6 기반 LSO Version 2 활성화
-    params.LsoV2IPv6 = NDIS_OFFLOAD_PARAMETERS_LSOV2_ENABLED;
+    // LSO Version 2 IPv6
+    if (capabilities.LsoV2.IPv6.Encapsulation != NDIS_ENCAPSULATION_NOT_SUPPORTED &&
+        capabilities.LsoV2.IPv6.MaxOffLoadSize > 0) {
+
+        params.LsoV2IPv6 = NDIS_OFFLOAD_PARAMETERS_LSOV2_ENABLED;
+        need_update = true;
+    }
 
     // --------------------------------------------------------
     // RSC(Receive Segment Coalescing) 활성화
     // --------------------------------------------------------
-
+#if defined(NDIS_OFFLOAD_REVISION_3) && \
+    defined(NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_3) && \
+    defined(NDIS_OFFLOAD_PARAMETERS_REVISION_3) && \
+    defined(NDIS_SIZEOF_OFFLOAD_PARAMETERS_REVISION_3)
     // 수신한 여러 TCP 세그먼트를 하나의 큰 데이터 단위로 병합하여
     // 상위 네트워크 스택의 패킷 처리 횟수를 줄이는 기능
 
-    // IPv4 기반 RSC 활성화
-    params.RscIPv4 = NDIS_OFFLOAD_PARAMETERS_RSC_ENABLED;
+    if (capabilities.Header.Revision >= NDIS_OFFLOAD_REVISION_3 &&
+        capabilities.Header.Size >= NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_3) {
 
-    // IPv6 기반 RSC 활성화
-    params.RscIPv6 = NDIS_OFFLOAD_PARAMETERS_RSC_ENABLED;
+        // IPv4 기반 RSC 활성화
+        if (capabilities.Rsc.IPv4.Enabled) {
+            params.RscIPv4 = NDIS_OFFLOAD_PARAMETERS_RSC_ENABLED;
+            need_update = true;
+        }
+
+        // IPv6 기반 RSC 활성화
+        if (capabilities.Rsc.IPv6.Enabled) {
+            params.RscIPv6 = NDIS_OFFLOAD_PARAMETERS_RSC_ENABLED;
+            need_update = true;
+        }
+
+        // RSC 설정이 필요한 경우 Revision 3 사용
+        if (capabilities.Rsc.IPv4.Enabled ||
+            capabilities.Rsc.IPv6.Enabled) {
+
+            params.Header.Revision = NDIS_OFFLOAD_PARAMETERS_REVISION_3;
+            params.Header.Size = NDIS_SIZEOF_OFFLOAD_PARAMETERS_REVISION_3;
+        }
+    }
+
+#endif
 
     // --------------------------------------------------------
     // USO(UDP Segmentation Offload) 활성화
     // --------------------------------------------------------
 
+#if defined(NDIS_OFFLOAD_REVISION_6) && \
+    defined(NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_6) && \
+    defined(NDIS_OFFLOAD_PARAMETERS_REVISION_5) && \
+    defined(NDIS_SIZEOF_OFFLOAD_PARAMETERS_REVISION_5)
+
     // 큰 UDP 송신 데이터를 여러 개의 UDP 데이터그램으로
     // 분할하는 작업을 NIC 측에 위임하는 기능
 
-    // IPv4 기반 UDP Segmentation Offload 활성화
-    params.UdpSegmentation.IPv4 = NDIS_OFFLOAD_PARAMETERS_USO_ENABLED;
+    if (capabilities.Header.Revision >= NDIS_OFFLOAD_REVISION_6 &&
+        capabilities.Header.Size >= NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_6) {
 
-    // IPv6 기반 UDP Segmentation Offload 활성화
-    params.UdpSegmentation.IPv6 = NDIS_OFFLOAD_PARAMETERS_USO_ENABLED;
+        // IPv4 기반 USO 활성화
+        if (capabilities.UdpSegmentation.IPv4.Encapsulation != NDIS_ENCAPSULATION_NOT_SUPPORTED &&
+            capabilities.UdpSegmentation.IPv4.MaxOffLoadSize > 0) {
+
+            params.UdpSegmentation.IPv4 = NDIS_OFFLOAD_PARAMETERS_USO_ENABLED;
+            need_update = true;
+        }
+
+        // IPv6 기반 USO 활성화
+        if (capabilities.UdpSegmentation.IPv6.Encapsulation != NDIS_ENCAPSULATION_NOT_SUPPORTED &&
+            capabilities.UdpSegmentation.IPv6.MaxOffLoadSize > 0) {
+
+            params.UdpSegmentation.IPv6 = NDIS_OFFLOAD_PARAMETERS_USO_ENABLED;
+            need_update = true;
+        }
+
+        // USO 설정이 필요한 경우 Revision 5 사용
+        if (params.UdpSegmentation.IPv4 == NDIS_OFFLOAD_PARAMETERS_USO_ENABLED ||
+            params.UdpSegmentation.IPv6 == NDIS_OFFLOAD_PARAMETERS_USO_ENABLED) {
+
+            params.Header.Revision = NDIS_OFFLOAD_PARAMETERS_REVISION_5;
+            params.Header.Size = NDIS_SIZEOF_OFFLOAD_PARAMETERS_REVISION_5;
+        }
+    }
+
+#endif
+
+    // --------------------------------------------------------
+    // UDP RSC(URO) 활성화
+    // --------------------------------------------------------
+
+#if defined(NDIS_OFFLOAD_REVISION_8) && \
+    defined(NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_8) && \
+    defined(NDIS_OFFLOAD_PARAMETERS_REVISION_6) && \
+    defined(NDIS_SIZEOF_OFFLOAD_PARAMETERS_REVISION_6) && \
+    defined(NDIS_OFFLOAD_PARAMETERS_UDP_RSC_ENABLED)
+
+    if (capabilities.Header.Revision >= NDIS_OFFLOAD_REVISION_8 &&
+        capabilities.Header.Size >= NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_8) {
+
+        if (capabilities.UdpRsc.Enabled) {
+
+            params.UdpRsc.Enabled =
+                NDIS_OFFLOAD_PARAMETERS_UDP_RSC_ENABLED;
+
+            params.Header.Revision = NDIS_OFFLOAD_PARAMETERS_REVISION_6;
+            params.Header.Size = NDIS_SIZEOF_OFFLOAD_PARAMETERS_REVISION_6;
+
+            need_update = true;
+        }
+    }
+
+#endif
+
+
+    // --------------------------------------------------------
+    // 활성화할 Offload 기능이 없는 경우
+    // --------------------------------------------------------
+
+    if (!need_update) {
+        std::cout << "No supported offload features to enable\n";
+
+        pcap_close(handle);
+        return true;
+    }
+
 
     // --------------------------------------------------------
     // NDIS OID 설정 요청
     // --------------------------------------------------------
 
+    // OID(Object Identifier):
+    // NDIS에서 네트워크 드라이버의 정보 조회 또는 설정 변경에
+    // 사용하는 요청 식별자
+
+    std::cout << "\n===== OFFLOAD PARAMETERS =====\n";
+
+    std::cout << "Revision : "
+        << static_cast<int>(params.Header.Revision) << '\n';
+
+    std::cout << "Size : "
+        << params.Header.Size << '\n';
+
     // NDIS에 전달할 설정 구조체의 크기
-    size_t size = params.Header.Size;
+    // 실제 NDIS_OFFLOAD_PARAMETERS 구조체 전체 크기 전달
+    size_t size = sizeof(params);
+
+    std::cout << "NDIS_OFFLOAD_PARAMETERS Size : "
+        << sizeof(params) << '\n';
 
     // Npcap을 통해 NIC의 NDIS Offload 설정 변경 요청
     int result = pcap_oid_set_request(
@@ -2125,6 +2774,41 @@ int OsUtil::close_handle(HANDLE handle) {
             return -1;
         }
         return raw_socket_fd;
+    }
+
+    int OsUtil::get_l3_raw_socket_fd(const char* source_nic){
+        int raw_socket_fd = socket(AF_INET, SOCK_RAW, IPPROTO_RAW);
+        if (raw_socket_fd == -1) {
+            std::cerr << "[ERROR] SOCK_RAW socket syscall : "
+                    << std::strerror(errno) << '\n';
+            return -1;
+        }
+
+        // 송신 인터페이스 바인딩
+        if (setsockopt(raw_socket_fd, SOL_SOCKET, SO_BINDTODEVICE,
+                    source_nic, std::strlen(source_nic) + 1) < 0) {
+            std::cerr << "[ERROR] SOCK_RAW setsockopt SO_BINDTODEVICE : "
+                    << std::strerror(errno) << '\n';
+            close(raw_socket_fd);
+            return -1;
+        }
+
+        return raw_socket_fd;
+    }
+
+    int OsUtil::connect_l3_raw_socket(int raw_socket_fd, uint32_t dest_ip){
+        struct sockaddr_in saddr{};
+        saddr.sin_family = AF_INET;
+        saddr.sin_addr.s_addr = htonl(dest_ip);
+        saddr.sin_port = 0;
+
+        if(connect(raw_socket_fd, (struct sockaddr*)&saddr, sizeof(saddr)) < 0){
+            std::cerr << "[ERROR] SOCK_RAW connect : "
+                    << std::strerror(errno) << '\n';
+            return -1;
+        }
+
+        return 0;
     }
 
     int OsUtil::set_bpf_filter(int fd, const std::string& filter_str){

@@ -11,7 +11,7 @@ class STDThread : public Thread {
 protected:
     std::thread thread_;
 public:
-    bool start_thread() {
+    bool start_thread() override {
         if (thread_.joinable()) {
             std::cerr << "[ERROR] already started thread "
                 << "(STDThread::start_thread) "
@@ -26,7 +26,7 @@ public:
         thread_ = std::thread(&Thread::thread_func, this);
         return true;
     }
-    virtual void stop_thread() {
+    virtual void stop_thread() override {
         if (thread_.joinable()) {
             if (thread_term_.load(std::memory_order_acquire)==false) {
                 thread_term_.store(true, std::memory_order_release);
@@ -42,7 +42,7 @@ public:
     }
     virtual ~STDThread() {};
 protected:
-    virtual bool setup() = 0;
-    virtual void cleanup() = 0;
-    virtual void thread_loop() = 0;
+    virtual bool setup() override  = 0;
+    virtual void cleanup() override  = 0;
+    virtual void thread_loop() override = 0;
 };

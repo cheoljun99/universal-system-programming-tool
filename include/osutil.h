@@ -147,6 +147,13 @@ namespace OsUtil {
         int close_nfq(struct nfq_handle* _nfq_handle, nfq_q_handle* _nfq_q_handle);
         // l2 raw_socket 할당 함수
         int get_l2_raw_socket_fd(const char* source_nic);
+
+        // l3 raw_socket 할당 함수
+        int get_l3_raw_socket_fd(const char* source_nic);
+
+        // L3 Raw Socket 목적지 설정 함수
+        int connect_l3_raw_socket(int raw_socket_fd, uint32_t dest_ip);
+
         // bpf 필터 적용 함수
         int set_bpf_filter(int fd, const std::string& filter_str);
         // bpf 필터 제거 함수

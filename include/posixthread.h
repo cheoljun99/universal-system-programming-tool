@@ -8,11 +8,11 @@
 #include <unistd.h>
 #include "thread.h"
 
-class PThread : public Thread{
+class PosixThread : public Thread{
 private:
 	pthread_t thread_id_;
 public:
-	PThread() : thread_id_(0) {}
+	PosixThread() : thread_id_(0) {}
 	bool start_thread() {
 		if (thread_id_ != 0) {
 			std::cerr << "[ERROR] already start thread "
@@ -49,7 +49,7 @@ public:
         std::hash<pthread_t> hasher;
         return static_cast<uint64_t>(hasher(thread_id_));
     }
-	virtual ~PThread() {};
+	virtual ~PosixThread() {};
 private:
 	virtual bool setup() = 0;
 	virtual void cleanup() = 0;
