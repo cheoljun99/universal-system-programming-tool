@@ -63,7 +63,8 @@ struct UdpHdr final {
         if (udp_payload_len & 1) ret += udp_paylod_pword[udp_payload_len - 1] << 8;
         while (ret >> 16)
             ret = (ret & 0xFFFF) + (ret >> 16);
-        return htons((~ret) ? static_cast<uint16_t>(~ret) : 0xFFFF);
+        uint16_t checksum = static_cast<uint16_t>(~ret);
+        return htons(checksum ? checksum : 0xFFFF);
     }
     static bool verify_checksum(IpHdr* iphdr, UdpHdr* udphdr) {
         uint32_t ret = 0;

@@ -29,7 +29,9 @@ struct IpHdr final {
 	uint8_t tos() const { return tos_; }
     uint16_t totalLen() const { return ntohs(totalLen_); }
     uint16_t id() const { return ntohs(id_); }
-	uint8_t flags() const {return ntohs(fragsOff_) >> 13;}
+	uint16_t flags() const {
+		return ntohs(fragsOff_) & 0xE000;
+	}
 	uint16_t fragOffset() const {return ntohs(fragsOff_) & 0x1FFF;}
 	uint8_t ttl() const { return ttl_; }
     uint8_t proto() const { return proto_; }
